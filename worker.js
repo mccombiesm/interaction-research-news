@@ -210,16 +210,74 @@ export async function update(env, now = new Date()) {
 export function publicView(data) {
   return {
     ...data,
-    items: data.items.map(({ key, abstract, ...item }) => ({
+    items: data.items.map(({ abstract, ...item }) => ({
       ...item,
       abstract: abstract.length > 500 ? `${abstract.slice(0, 500).replace(/\s+\S*$/, "")}…` : abstract,
     })),
   };
 }
 
+// Ratings only record a signal. Nothing here changes what gets collected or shown;
+// rules are revised by hand after reviewing many signals together (feedback-report.mjs).
+const RATINGS = ["more", "less", "never"];
+
+async function sha256(text) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+}
+
+async function allowed(request, env) {
+  const given = await sha256(request.headers.get("Authorization") || "");
+  const wanted = await sha256(`Bearer ${encodeURIComponent(env.FEEDBACK_KEY)}`);
+  return crypto.subtle.timingSafeEqual(given, wanted);
+}
+
+// One KV entry per rated article, so two quick ratings cannot overwrite each other.
+const feedbackName = async (key) =>
+  `fb:${[...await sha256(key)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+
+async function feedback(request, env) {
+  const headers = { "Cache-Control": "no-store" };
+  const reply = (body, status = 200) => Response.json(body, { status, headers });
+  if (!env.FEEDBACK_KEY) return reply({ error: "Ratings are not switched on yet." }, 503);
+  if (!(await allowed(request, env))) return reply({ error: "Wrong passphrase." }, 401);
+
+  if (request.method === "GET") {
+    const ratings = {};
+    let cursor;
+    do {
+      const page = await env.NEWS.list({ prefix: "fb:", cursor });
+      for (const { metadata } of page.keys) if (metadata) ratings[metadata.key] = metadata.rating;
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return reply({ ratings });
+  }
+
+  if (request.method !== "POST") return reply({ error: "Not allowed." }, 405);
+  const body = await request.json().catch(() => null);
+  if (typeof body?.key !== "string" || !(body.rating === null || RATINGS.includes(body.rating))) {
+    return reply({ error: "Bad request." }, 400);
+  }
+  const name = await feedbackName(body.key);
+  if (body.rating === null) {
+    await env.NEWS.delete(name);
+    return reply({ ok: true });
+  }
+  const data = await env.NEWS.get("data", "json");
+  const item = data?.items.find((i) => i.key === body.key);
+  if (!item) return reply({ error: "That article is no longer listed." }, 404);
+  // Keep a copy of the article: it drops off the page after 60 days.
+  const { key, title, journal, tags, core, authors, abstract } = item;
+  const record = { key, title, journal, tags, core, authors, abstract, rating: body.rating, at: new Date().toISOString() };
+  // Metadata is capped at 1024 bytes; very long keys are left out of the on-page list.
+  const metadata = new TextEncoder().encode(key).length < 900 ? { key, rating: body.rating } : undefined;
+  await env.NEWS.put(name, JSON.stringify(record), { metadata });
+  return reply({ ok: true });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/feedback") return feedback(request, env);
     const headers = { "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "public, max-age=300" };
     if (pathname === "/") {
       return new Response(PAGE, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });

@@ -53,6 +53,12 @@ summary { cursor: pointer; color: var(--soft); }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .tag { font-size: .75rem; border: 1px solid currentColor; border-radius: 999px; padding: 1px 9px; color: var(--gen); }
 @media (max-width: 600px) { nav { position: static; } header { padding-top: 24px; } }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); align-items: center; }
+.actions button, .actions a { font-size: .78rem; padding: 3px 10px; }
+.actions a { margin-left: auto; color: var(--accent); }
+article.down h3, article.down .authors, article.down details { opacity: .5; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--paper); border-radius: 999px; padding: 8px 18px; font-size: .88rem; max-width: 90vw; }
+.toast:empty { display: none; }
 footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 </style>
 </head>
@@ -75,6 +81,7 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 </div></nav>
 <main class="wrap"><div id="note"></div><div id="list"></div></main>
 <footer class="wrap">Metadata from Crossref and OpenAlex. Abstracts are excerpts; follow the title for the article. Journals outside the core list vary in quality.</footer>
+<div class="toast" role="status" id="toast"></div>
 <script>
 const TOPICS = [
   ["topics", "On my topics"], ["all", "Everything"],
@@ -94,6 +101,65 @@ try {
   lastVisit = localStorage.getItem("lastVisit");
   localStorage.setItem("lastVisit", new Date().toISOString().slice(0, 10));
 } catch {}
+
+const RATINGS = [["more", "More of this"], ["less", "Less like this"], ["never", "Nothing like this"]];
+let ratings = {};
+let passphrase = "";
+try { passphrase = localStorage.getItem("passphrase") || ""; } catch {}
+
+let toastTimer;
+function toast(message) {
+  $("toast").textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").textContent = ""), 3500);
+}
+
+async function api(options = {}) {
+  const response = await fetch("feedback", {
+    ...options,
+    headers: { Authorization: "Bearer " + encodeURIComponent(passphrase), "Content-Type": "application/json" },
+  });
+  const body = await response.json();
+  if (response.status === 401) {
+    passphrase = "";
+    try { localStorage.removeItem("passphrase"); } catch {}
+  }
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+
+async function loadRatings() {
+  if (!passphrase) return;
+  try {
+    ratings = (await api()).ratings;
+    render();
+  } catch (error) { toast(error.message); }
+}
+
+async function rate(item, value, node) {
+  if (!passphrase) {
+    passphrase = prompt("Your ratings passphrase") || "";
+    if (!passphrase) return;
+    try {
+      ratings = (await api()).ratings;
+      localStorage.setItem("passphrase", passphrase);
+    } catch (error) { toast(error.message); return; }
+  }
+  const rating = ratings[item.key] === value ? null : value;
+  try {
+    await api({ method: "POST", body: JSON.stringify({ key: item.key, rating }) });
+  } catch (error) { toast(error.message); return; }
+  if (rating) ratings[item.key] = rating;
+  else delete ratings[item.key];
+  mark(node, item);
+  toast(rating ? "Saved for the next review" : "Rating removed");
+}
+
+function mark(node, item) {
+  const rating = ratings[item.key];
+  node.classList.toggle("down", rating === "less" || rating === "never");
+  node.querySelectorAll(".actions button").forEach((b) => b.setAttribute("aria-pressed", b.value === rating));
+}
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -122,6 +188,16 @@ function card(item) {
     tags.append(chip);
   }
   node.append(tags);
+  const actions = el("div", { className: "actions" });
+  for (const [value, label] of RATINGS) {
+    const button = el("button", { type: "button", value, textContent: label });
+    button.addEventListener("click", () => rate(item, value, node));
+    actions.append(button);
+  }
+  actions.append(el("a", { textContent: "Find PDF on Scholar ↗", target: "_blank", rel: "noopener",
+    href: "https://scholar.google.com/scholar?q=" + encodeURIComponent(`"${item.title}"`) }));
+  node.append(actions);
+  mark(node, item);
   return node;
 }
 
@@ -179,6 +255,7 @@ fetch("data.json").then((r) => {
       `${data.problems.length} sources failed in the last update, so some new articles may be missing: ${data.problems.join("; ")}` }));
   }
   render();
+  loadRatings();
 }).catch(() => { $("status").textContent = "The article list could not be loaded. Try reloading."; });
 </script>
 </body>
