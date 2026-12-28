@@ -1,0 +1,12 @@
+{
+  "name": "interaction-research-news",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Daily at 11:00 UTC (5 a.m. US Central in winter)
+  "triggers": { "crons": ["0 11 * * *"] },
+  "kv_namespaces": [{ "binding": "NEWS", "id": "1e38b71684404e4b8151ab66c32c73c6" }],
+  "observability": { "enabled": true },
+  "limits": { "cpu_ms": 30000 }
+}

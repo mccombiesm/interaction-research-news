@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Turn by Turn — interaction research news</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#faf8f4, #15171a);
+  --card: light-dark(#ffffff, #1d2025);
+  --ink: light-dark(#1c1b19, #ebe9e4);
+  --soft: light-dark(#6b665e, #a29e96);
+  --line: light-dark(#e4dfd5, #30343b);
+  --accent: light-dark(#a83a1f, #ff8a66);
+  --ic: light-dark(#0f6b5c, #5fd0ba);
+  --ca: light-dark(#2f55a4, #94b4ff);
+  --l1: light-dark(#7a3f92, #d7a0ee);
+  --l2: light-dark(#8a5a00, #e8b85c);
+  --gen: light-dark(#5b6068, #b3b8c0);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+header { padding: 40px 0 20px; border-bottom: 3px double var(--line); }
+h1 { font: 700 clamp(2.2rem, 7vw, 3.6rem)/1 var(--serif); margin: 0; letter-spacing: -.02em; }
+h1 span { color: var(--accent); }
+header p { margin: 10px 0 0; color: var(--soft); }
+nav { position: sticky; top: 0; z-index: 1; background: var(--paper); border-bottom: 1px solid var(--line); padding: 12px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+input, select, button { font: inherit; font-size: .9rem; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+input { flex: 1 1 220px; }
+button { cursor: pointer; }
+button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#chips { margin-top: 8px; }
+.note { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 14px; margin: 16px 0 0; }
+h2 { font: 700 1.05rem var(--serif); margin: 32px 0 12px; display: flex; gap: 12px; align-items: center; }
+h2::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 14px; }
+article { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; overflow-wrap: anywhere; }
+article.core { border-top: 3px solid var(--accent); }
+.kicker { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: .75rem; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; }
+.new { color: var(--accent); font-weight: 700; }
+h3 { font: 700 1.14rem/1.35 var(--serif); margin: 8px 0 6px; }
+h3 a { color: inherit; text-decoration: none; }
+h3 a:hover { text-decoration: underline; text-decoration-color: var(--accent); }
+.authors { margin: 0; font-size: .87rem; color: var(--soft); }
+details { margin-top: 10px; font-size: .9rem; }
+summary { cursor: pointer; color: var(--soft); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.tag { font-size: .75rem; border: 1px solid currentColor; border-radius: 999px; padding: 1px 9px; color: var(--gen); }
+@media (max-width: 600px) { nav { position: static; } header { padding-top: 24px; } }
+footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Turn by Turn<span>.</span></h1>
+  <p>New research on CA-SLA, interactional competence, and L2 and L1–L2 interaction</p>
+  <p id="status">Loading…</p>
+</div></header>
+<nav><div class="wrap">
+  <div class="row">
+    <input id="search" type="search" placeholder="Search titles, authors, abstracts" aria-label="Search">
+    <select id="source" aria-label="Sources">
+      <option value="all">All journals</option>
+      <option value="core">Core journals only</option>
+      <option value="other">Other journals only</option>
+    </select>
+  </div>
+  <div class="row" id="chips"></div>
+</div></nav>
+<main class="wrap"><div id="note"></div><div id="list"></div></main>
+<footer class="wrap">Metadata from Crossref and OpenAlex. Abstracts are excerpts; follow the title for the article. Journals outside the core list vary in quality.</footer>
+<script>
+const TOPICS = [
+  ["topics", "On my topics"], ["all", "Everything"],
+  ["Interactional competence", "Interactional competence", "--ic"],
+  ["CA + L2", "CA + L2", "--ca"],
+  ["L1-L2 interaction", "L1–L2 interaction", "--l1"],
+  ["L2 interaction", "L2 interaction", "--l2"],
+  ["Conversation analysis", "Conversation analysis", "--gen"],
+];
+const $ = (id) => document.getElementById(id);
+let topic = "topics";
+let items = [];
+
+// Remember the last visit on this device, to mark what has arrived since.
+let lastVisit = null;
+try {
+  lastVisit = localStorage.getItem("lastVisit");
+  localStorage.setItem("lastVisit", new Date().toISOString().slice(0, 10));
+} catch {}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function card(item) {
+  const href = item.doi ? "https://doi.org/" + encodeURI(item.doi) : item.url;
+  const kicker = el("div", { className: "kicker" }, el("span", { textContent: item.journal }),
+    el("span", { textContent: new Date(item.date + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) }));
+  if (lastVisit && item.firstSeen > lastVisit) kicker.prepend(el("span", { className: "new", textContent: "New" }));
+  const link = el("a", { textContent: item.title, target: "_blank", rel: "noopener" });
+  if (/^https:\/\//.test(href || "")) link.href = href;
+  const authors = item.authors.slice(0, 4).join(", ") + (item.authors.length > 4 ? " et al." : "");
+  const node = el("article", { className: item.core ? "core" : "" }, kicker, el("h3", {}, link),
+    el("p", { className: "authors", textContent: authors }));
+  if (item.abstract) {
+    node.append(el("details", {}, el("summary", { textContent: "Abstract" }), el("p", { textContent: item.abstract })));
+  }
+  const tags = el("div", { className: "tags" });
+  for (const name of item.tags) {
+    const [, label, color] = TOPICS.find((t) => t[0] === name) || [name, name, "--gen"];
+    const chip = el("span", { className: "tag", textContent: label });
+    chip.style.color = `var(${color})`;
+    tags.append(chip);
+  }
+  node.append(tags);
+  return node;
+}
+
+function period(date) {
+  const age = (Date.now() - new Date(date + "T12:00")) / 864e5;
+  if (age < 8) return "This week";
+  if (age < 15) return "Last week";
+  if (age < 31) return "Earlier this month";
+  return "Older";
+}
+
+function render() {
+  const query = $("search").value.toLowerCase();
+  const source = $("source").value;
+  const shown = items.filter((i) =>
+    (topic === "all" || (topic === "topics" ? i.tags.length : i.tags.includes(topic))) &&
+    (source === "all" || i.core === (source === "core")) &&
+    `${i.title} ${i.authors.join(" ")} ${i.journal} ${i.abstract}`.toLowerCase().includes(query));
+  const groups = new Map();
+  for (const item of shown) {
+    const name = period(item.date);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  $("list").replaceChildren(...[...groups].flatMap(([name, group]) => [
+    el("h2", { textContent: `${name} · ${group.length}` }),
+    el("div", { className: "grid" }, ...group.map(card)),
+  ]));
+  if (!shown.length) $("list").append(el("p", { textContent: "No articles match." }));
+}
+
+for (const [value, label] of TOPICS) {
+  const button = el("button", { textContent: label, type: "button" });
+  button.setAttribute("aria-pressed", value === topic);
+  button.addEventListener("click", () => {
+    topic = value;
+    $("chips").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b === button));
+    render();
+  });
+  $("chips").append(button);
+}
+$("search").addEventListener("input", render);
+$("source").addEventListener("change", render);
+
+fetch("data.json").then((r) => {
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}).then((data) => {
+  items = data.items;
+  $("status").textContent = data.updated
+    ? `Updated ${new Date(data.updated).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })} · ${items.length} articles from the last ${data.days} days`
+    : "No articles yet. The first daily update has not run.";
+  if (data.problems.length) {
+    $("note").append(el("div", { className: "note", textContent:
+      `${data.problems.length} sources failed in the last update, so some new articles may be missing: ${data.problems.join("; ")}` }));
+  }
+  render();
+}).catch(() => { $("status").textContent = "The article list could not be loaded. Try reloading."; });
+</script>
+</body>
+</html>
