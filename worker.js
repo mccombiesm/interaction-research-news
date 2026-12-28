@@ -274,10 +274,55 @@ async function feedback(request, env) {
   return reply({ ok: true });
 }
 
+// Reading log: one KV entry per article read, with a copy of the article and a one-line note.
+async function reading(request, env) {
+  const headers = { "Cache-Control": "no-store" };
+  const reply = (body, status = 200) => Response.json(body, { status, headers });
+  if (!env.FEEDBACK_KEY) return reply({ error: "The reading log is not switched on yet." }, 503);
+  if (!(await allowed(request, env))) return reply({ error: "Wrong passphrase." }, 401);
+
+  if (request.method === "GET") {
+    const names = [];
+    let cursor;
+    do {
+      const page = await env.NEWS.list({ prefix: "read:", cursor });
+      names.push(...page.keys.map((k) => k.name));
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    const records = [];
+    for (let start = 0; start < names.length; start += 100) {
+      const batch = await env.NEWS.get(names.slice(start, start + 100), "json");
+      records.push(...[...batch.values()].filter(Boolean));
+    }
+    return reply({ records });
+  }
+
+  if (request.method !== "POST") return reply({ error: "Not allowed." }, 405);
+  const body = await request.json().catch(() => null);
+  if (typeof body?.key !== "string" || typeof body.read !== "boolean") return reply({ error: "Bad request." }, 400);
+  const name = `read:${(await feedbackName(body.key)).slice(3)}`;
+  if (!body.read) {
+    await env.NEWS.delete(name);
+    return reply({ ok: true });
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(body.date || "") || typeof body.summary !== "string") {
+    return reply({ error: "Bad request." }, 400);
+  }
+  const data = await env.NEWS.get("data", "json");
+  // Articles leave the page after 60 days; their notes can still be edited.
+  const item = data?.items.find((i) => i.key === body.key) || (await env.NEWS.get(name, "json"));
+  if (!item) return reply({ error: "That article is no longer listed." }, 404);
+  const { key, title, journal, tags, doi, url } = item;
+  const record = { key, title, journal, tags, doi, url, date: body.date, summary: body.summary.trim().slice(0, 300) };
+  await env.NEWS.put(name, JSON.stringify(record));
+  return reply({ ok: true, record });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (pathname === "/feedback") return feedback(request, env);
+    if (pathname === "/reading") return reading(request, env);
     const headers = { "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "public, max-age=300" };
     if (pathname === "/") {
       return new Response(PAGE, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });

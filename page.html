@@ -19,6 +19,7 @@
   --l1: light-dark(#7a3f92, #d7a0ee);
   --l2: light-dark(#8a5a00, #e8b85c);
   --gen: light-dark(#5b6068, #b3b8c0);
+  --done: light-dark(#1d7a4f, #5ccf95);
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 * { box-sizing: border-box; }
@@ -60,6 +61,35 @@ summary { cursor: pointer; color: var(--soft); }
 article.down h3, article.down .authors, article.down details { opacity: .5; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--paper); border-radius: 999px; padding: 8px 18px; font-size: .88rem; max-width: 90vw; }
 .toast:empty { display: none; }
+article.read { border-color: var(--done); background: color-mix(in srgb, var(--done) 9%, var(--card)); }
+article.read h3::before { content: "✓ "; color: var(--done); }
+.actions button.readbtn { border-color: var(--done); color: var(--done); font-weight: 700; }
+.actions button.readbtn[aria-pressed="true"] { background: var(--done); color: var(--card); }
+article.pop { animation: pop .45s ease; }
+@keyframes pop { 40% { transform: scale(1.02); } }
+@media (prefers-reduced-motion: reduce) { article.pop { animation: none; } }
+.takeaway { margin-top: 10px; }
+.takeaway input { width: 100%; border-radius: 10px; }
+.takeaway small { color: var(--soft); }
+.tabs { display: flex; gap: 8px; margin-top: 18px; }
+[hidden] { display: none !important; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; }
+.tile, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.tile b { display: block; font: 700 2rem/1.1 var(--serif); }
+.tile span, .muted { color: var(--soft); font-size: .85rem; }
+.meter { height: 10px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 8px; }
+.meter i, .hbar i { display: block; height: 100%; background: var(--done); border-radius: 0 4px 4px 0; }
+.panel { margin-top: 12px; }
+.days { display: flex; align-items: flex-end; gap: 2px; height: 130px; }
+.days div { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; font-size: .7rem; color: var(--soft); }
+.days i { width: 100%; max-width: 28px; background: var(--done); border-radius: 4px 4px 0 0; }
+.days span { border-top: 1px solid var(--line); width: 100%; text-align: center; }
+.hbar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 2.5em; gap: 10px; align-items: center; font-size: .85rem; margin-top: 8px; }
+.hbar > div { height: 12px; }
+.log { list-style: none; padding: 0; margin: 0; }
+.log li { border-bottom: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
+.log a { color: inherit; font-weight: 700; }
+.log p { margin: 4px 0 0; }
 footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 </style>
 </head>
@@ -68,8 +98,12 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
   <h1>Turn by Turn<span>.</span></h1>
   <p>New research on CA-SLA, interactional competence, and L2 and L1–L2 interaction</p>
   <p id="status">Loading…</p>
+  <div class="tabs">
+    <button type="button" id="tab-news" aria-pressed="true">News</button>
+    <button type="button" id="tab-reading" aria-pressed="false">My reading</button>
+  </div>
 </div></header>
-<nav><div class="wrap">
+<nav id="filters"><div class="wrap">
   <div class="row">
     <input id="search" type="search" placeholder="Search titles, authors, abstracts" aria-label="Search">
     <select id="source" aria-label="Sources">
@@ -80,7 +114,7 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
   </div>
   <div class="row" id="chips"></div>
 </div></nav>
-<main class="wrap"><div id="note"></div><div id="list"></div></main>
+<main class="wrap"><div id="note"></div><div id="list"></div><div id="reading" hidden></div></main>
 <footer class="wrap">Metadata from Crossref and OpenAlex. Abstracts are excerpts; follow the title for the article. Journals outside the core list vary in quality.</footer>
 <div class="toast" role="status" id="toast"></div>
 <script>
@@ -117,8 +151,8 @@ function toast(message) {
   toastTimer = setTimeout(() => ($("toast").textContent = ""), 3500);
 }
 
-async function api(options = {}) {
-  const response = await fetch("feedback", {
+async function api(options = {}, path = "feedback") {
+  const response = await fetch(path, {
     ...options,
     headers: { Authorization: "Bearer " + encodeURIComponent(passphrase), "Content-Type": "application/json" },
   });
@@ -139,15 +173,204 @@ async function loadRatings() {
   } catch (error) { toast(error.message); }
 }
 
-async function rate(item, value, node) {
-  if (!passphrase) {
-    passphrase = prompt("Your ratings passphrase") || "";
-    if (!passphrase) return;
-    try {
-      ratings = (await api()).ratings;
-      localStorage.setItem("passphrase", passphrase);
-    } catch (error) { toast(error.message); return; }
+// Ratings and the reading log are private; ask for the passphrase once per device.
+async function unlock() {
+  if (passphrase) return true;
+  passphrase = prompt("Your ratings passphrase") || "";
+  if (!passphrase) return false;
+  try {
+    ratings = (await api()).ratings;
+    await loadReading();
+    localStorage.setItem("passphrase", passphrase);
+  } catch (error) { passphrase = ""; toast(error.message); return false; }
+  render();
+  return true;
+}
+
+let reading = {};
+const day = (date = new Date()) => date.toLocaleDateString("en-CA");
+function daysAgo(n) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - n);
+  return day(d);
+}
+
+async function loadReading() {
+  const { records } = await api({}, "reading");
+  reading = Object.fromEntries(records.map((r) => [r.key, r]));
+  showCount();
+}
+
+function showCount() {
+  const n = Object.keys(reading).length;
+  $("tab-reading").textContent = n ? `My reading · ${n}` : "My reading";
+}
+
+function streaks() {
+  const days = new Set(Object.values(reading).map((r) => r.date));
+  // Today not read yet does not break a streak.
+  let current = 0;
+  for (let i = days.has(daysAgo(0)) ? 0 : 1; days.has(daysAgo(i)); i++) current++;
+  let best = 0, run = 0, previous = null;
+  for (const d of [...days].sort()) {
+    run = previous && (new Date(d) - new Date(previous)) / 864e5 === 1 ? run + 1 : 1;
+    best = Math.max(best, run);
+    previous = d;
   }
+  return { current, best };
+}
+
+async function saveReading(key, record) {
+  const body = record ? { key, read: true, date: record.date, summary: record.summary } : { key, read: false };
+  await api({ method: "POST", body: JSON.stringify(body) }, "reading");
+  if (record) reading[key] = record;
+  else delete reading[key];
+  showCount();
+}
+
+// The note box under a card that has been read.
+function takeaway(key) {
+  const input = el("input", { type: "text", maxLength: 300, value: reading[key].summary,
+    placeholder: "One sentence: what did you take from it?" });
+  input.setAttribute("aria-label", "Your one-sentence summary");
+  const state = el("small", { textContent: "Press Enter to save" });
+  input.addEventListener("change", async () => {
+    if (!reading[key]) return;
+    try {
+      await saveReading(key, { ...reading[key], summary: input.value.trim() });
+      state.textContent = "Saved";
+    } catch (error) { state.textContent = "Not saved: " + error.message; }
+  });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+  return el("div", { className: "takeaway" }, input, state);
+}
+
+function showRead(node, key) {
+  const done = Boolean(reading[key]);
+  node.classList.toggle("read", done);
+  const button = node.querySelector(".readbtn");
+  button.textContent = done ? "Read ✓" : "Mark read";
+  button.setAttribute("aria-pressed", done);
+  node.querySelector(".takeaway")?.remove();
+  if (done) node.querySelector(".actions").before(takeaway(key));
+}
+
+async function toggleRead(item, node, button) {
+  if (!(await unlock())) return;
+  const record = reading[item.key];
+  // A second click is needed to throw away a written note.
+  if (record?.summary && button.textContent !== "Remove note too?") {
+    button.textContent = "Remove note too?";
+    setTimeout(() => { if (reading[item.key]) button.textContent = "Read ✓"; }, 4000);
+    return;
+  }
+  button.disabled = true;
+  try {
+    await saveReading(item.key, record ? null : { key: item.key, title: item.title, journal: item.journal,
+      tags: item.tags, doi: item.doi, url: item.url, date: day(), summary: "" });
+  } catch (error) { toast(error.message); button.disabled = false; return; }
+  button.disabled = false;
+  showRead(node, item.key);
+  if (!record) {
+    node.classList.add("pop");
+    node.querySelector(".takeaway input").focus({ preventScroll: true });
+    const today = Object.values(reading).filter((r) => r.date === day()).length;
+    toast(`${today} read today · ${streaks().current}-day streak`);
+  }
+}
+
+const MILESTONES = [1, 5, 10, 25, 50, 100, 200, 500, 1000];
+
+function counts(records, pick) {
+  const map = new Map();
+  for (const r of records) for (const name of pick(r)) map.set(name, (map.get(name) || 0) + 1);
+  return [...map].sort((a, b) => b[1] - a[1]);
+}
+
+function bars(title, rows) {
+  if (rows.length > 8) rows = [...rows.slice(0, 7), ["Other", rows.slice(7).reduce((sum, r) => sum + r[1], 0)]];
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return el("div", { className: "panel" }, el("strong", { textContent: title }), ...rows.map(([name, n]) => {
+    const fill = el("i");
+    fill.style.width = `${(n / max) * 100}%`;
+    return el("div", { className: "hbar" }, el("span", { textContent: name }), el("div", {}, fill), el("span", { textContent: n }));
+  }));
+}
+
+function renderReading() {
+  const root = $("reading");
+  if (!passphrase) {
+    const button = el("button", { type: "button", textContent: "Unlock my reading log" });
+    button.addEventListener("click", async () => { if (await unlock()) renderReading(); });
+    root.replaceChildren(el("p", { textContent: "Your reading log is private." }), button);
+    return;
+  }
+  const records = Object.values(reading).sort((a, b) => b.date.localeCompare(a.date));
+  const total = records.length;
+  const { current, best } = streaks();
+  const week = records.filter((r) => r.date >= daysAgo(6)).length;
+  const noted = records.filter((r) => r.summary).length;
+  const tile = (value, label) => el("div", { className: "tile" }, el("b", { textContent: value }), el("span", { textContent: label }));
+
+  const next = MILESTONES.find((m) => m > total) || total + 500;
+  const last = [...MILESTONES].reverse().find((m) => m <= total) || 0;
+  const fill = el("i");
+  fill.style.width = `${((total - last) / (next - last)) * 100}%`;
+  const goal = el("div", { className: "panel" }, el("strong", { textContent: `${next - total} more to reach ${next} read` }),
+    el("div", { className: "meter" }, fill));
+
+  const max = Math.max(1, ...[...Array(14).keys()].map((i) => records.filter((r) => r.date === daysAgo(i)).length));
+  const columns = [...Array(14).keys()].reverse().map((i) => {
+    const date = daysAgo(i);
+    const n = records.filter((r) => r.date === date).length;
+    const bar = el("i");
+    bar.style.height = `${(n / max) * 85}px`;
+    const column = el("div", { title: `${date}: ${n} read` }, el("b", { textContent: n || "" }), bar,
+      el("span", { textContent: Number(date.slice(8)) }));
+    return column;
+  });
+
+  const groups = new Map();
+  for (const r of records) {
+    if (!groups.has(r.date)) groups.set(r.date, []);
+    groups.get(r.date).push(r);
+  }
+  const log = [...groups].flatMap(([date, group]) => [
+    el("h2", { textContent: `${new Date(date + "T12:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })} · ${group.length}` }),
+    el("ul", { className: "log" }, ...group.map((r) => {
+      const href = r.doi ? "https://doi.org/" + encodeURI(r.doi) : r.url;
+      const link = el("a", { textContent: r.title, target: "_blank", rel: "noopener" });
+      if (/^https:\/\//.test(href || "")) link.href = href;
+      return el("li", {}, link, el("div", { className: "muted", textContent: r.journal }),
+        el("p", { className: r.summary ? "" : "muted", textContent: r.summary || "No note yet" }));
+    })),
+  ]);
+
+  root.replaceChildren(
+    el("div", { className: "tiles" }, tile(total, "read in total"), tile(week, "in the last 7 days"),
+      tile(current, "day streak now"), tile(best, "best streak, days"), tile(noted, "with your summary")),
+    goal,
+    el("div", { className: "panel" }, el("strong", { textContent: "Last 14 days" }), el("div", { className: "days" }, ...columns)),
+    ...(total ? [bars("By journal", counts(records, (r) => [r.journal])), bars("By topic", counts(records, (r) => r.tags))] : []),
+    ...(total ? log : [el("p", { textContent: "Nothing yet. Click Mark read on an article to start your streak." })]),
+  );
+}
+
+function showView(name) {
+  const mine = name === "reading";
+  $("filters").hidden = $("list").hidden = mine;
+  $("reading").hidden = !mine;
+  $("tab-news").setAttribute("aria-pressed", !mine);
+  $("tab-reading").setAttribute("aria-pressed", mine);
+  if (mine) renderReading();
+  else render();
+}
+$("tab-news").addEventListener("click", () => showView("news"));
+$("tab-reading").addEventListener("click", () => showView("reading"));
+
+async function rate(item, value, node) {
+  if (!(await unlock())) return;
   const rating = ratings[item.key] === value ? null : value;
   try {
     await api({ method: "POST", body: JSON.stringify({ key: item.key, rating }) });
@@ -161,7 +384,7 @@ async function rate(item, value, node) {
 function mark(node, item) {
   const rating = ratings[item.key];
   node.classList.toggle("down", rating === "less" || rating === "never");
-  node.querySelectorAll(".actions button").forEach((b) => b.setAttribute("aria-pressed", b.value === rating));
+  node.querySelectorAll(".actions button:not(.readbtn)").forEach((b) => b.setAttribute("aria-pressed", b.value === rating));
 }
 
 function el(tag, props = {}, ...children) {
@@ -192,6 +415,9 @@ function card(item) {
   }
   node.append(tags);
   const actions = el("div", { className: "actions" });
+  const readButton = el("button", { type: "button", className: "readbtn", textContent: "Mark read" });
+  readButton.addEventListener("click", () => toggleRead(item, node, readButton));
+  actions.append(readButton);
   for (const [value, label] of RATINGS) {
     const button = el("button", { type: "button", value, textContent: label });
     button.addEventListener("click", () => rate(item, value, node));
@@ -209,6 +435,7 @@ function card(item) {
   actions.append(links);
   node.append(actions);
   mark(node, item);
+  showRead(node, item.key);
   return node;
 }
 
@@ -267,6 +494,7 @@ fetch("data.json").then((r) => {
   }
   render();
   loadRatings();
+  if (passphrase) loadReading().then(render).catch((error) => toast(error.message));
 }).catch(() => { $("status").textContent = "The article list could not be loaded. Try reloading."; });
 </script>
 </body>
