@@ -56,6 +56,10 @@ summary { cursor: pointer; color: var(--soft); }
 @media (max-width: 600px) { nav { position: static; } header { padding-top: 24px; } }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); align-items: center; }
 .actions button, .actions a { font-size: .78rem; padding: 3px 10px; }
+.rate { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.rate > span { font-size: .72rem; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
+.rate button { font-size: .74rem; padding: 2px 9px; color: var(--soft); background: none; }
+.rate button[aria-pressed="true"] { color: var(--paper); background: var(--soft); border-color: var(--soft); }
 .actions .links { margin-left: auto; display: flex; gap: 6px; }
 .actions a { color: var(--accent); }
 article.down h3, article.down .authors, article.down details { opacity: .5; }
@@ -384,7 +388,7 @@ async function rate(item, value, node) {
 function mark(node, item) {
   const rating = ratings[item.key];
   node.classList.toggle("down", rating === "less" || rating === "never");
-  node.querySelectorAll(".actions button:not(.readbtn)").forEach((b) => b.setAttribute("aria-pressed", b.value === rating));
+  node.querySelectorAll(".rate button").forEach((b) => b.setAttribute("aria-pressed", b.value === rating));
 }
 
 function el(tag, props = {}, ...children) {
@@ -418,10 +422,13 @@ function card(item) {
   const readButton = el("button", { type: "button", className: "readbtn", textContent: "Mark read" });
   readButton.addEventListener("click", () => toggleRead(item, node, readButton));
   actions.append(readButton);
+  const rateRow = el("div", { className: "rate" }, el("span", { textContent: "Tune my feed" }));
+  rateRow.setAttribute("role", "group");
+  rateRow.setAttribute("aria-label", "Tune my feed");
   for (const [value, label] of RATINGS) {
     const button = el("button", { type: "button", value, textContent: label });
     button.addEventListener("click", () => rate(item, value, node));
-    actions.append(button);
+    rateRow.append(button);
   }
   const links = el("span", { className: "links" });
   const outLink = (label, url) => el("a", { textContent: label, href: url, target: "_blank", rel: "noopener" });
@@ -433,7 +440,7 @@ function card(item) {
   // No quotation marks: an exact-phrase search finds nothing when Scholar's record differs or is missing.
   links.append(outLink("Scholar ↗", "https://scholar.google.com/scholar?q=" + encodeURIComponent(item.title)));
   actions.append(links);
-  node.append(actions);
+  node.append(actions, rateRow);
   mark(node, item);
   showRead(node, item.key);
   return node;
