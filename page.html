@@ -55,7 +55,8 @@ summary { cursor: pointer; color: var(--soft); }
 @media (max-width: 600px) { nav { position: static; } header { padding-top: 24px; } }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); align-items: center; }
 .actions button, .actions a { font-size: .78rem; padding: 3px 10px; }
-.actions a { margin-left: auto; color: var(--accent); }
+.actions .links { margin-left: auto; display: flex; gap: 6px; }
+.actions a { color: var(--accent); }
 article.down h3, article.down .authors, article.down details { opacity: .5; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--paper); border-radius: 999px; padding: 8px 18px; font-size: .88rem; max-width: 90vw; }
 .toast:empty { display: none; }
@@ -194,8 +195,16 @@ function card(item) {
     button.addEventListener("click", () => rate(item, value, node));
     actions.append(button);
   }
-  actions.append(el("a", { textContent: "Find PDF on Scholar ↗", target: "_blank", rel: "noopener",
-    href: "https://scholar.google.com/scholar?q=" + encodeURIComponent(`"${item.title}"`) }));
+  const links = el("span", { className: "links" });
+  const outLink = (label, url) => el("a", { textContent: label, href: url, target: "_blank", rel: "noopener" });
+  if (item.doi) {
+    // BYU Library's off-campus sign-in, which then forwards to the publisher.
+    const doi = encodeURI(item.doi).replace(/#/g, "%23").replace(/&/g, "%26");
+    links.append(outLink("Get via BYU ↗", "https://www.lib.byu.edu/cgi-bin/remoteauth.pl?url=https://doi.org/" + doi));
+  }
+  // No quotation marks: an exact-phrase search finds nothing when Scholar's record differs or is missing.
+  links.append(outLink("Scholar ↗", "https://scholar.google.com/scholar?q=" + encodeURIComponent(item.title)));
+  actions.append(links);
   node.append(actions);
   mark(node, item);
   return node;
