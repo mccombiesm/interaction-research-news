@@ -85,7 +85,7 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 <div class="toast" role="status" id="toast"></div>
 <script>
 const TOPICS = [
-  ["topics", "On my topics"], ["all", "Everything"],
+  ["topics", "My topics + ROLSI"], ["all", "Everything"],
   ["Interactional competence", "Interactional competence", "--ic"],
   ["CA + L2", "CA + L2", "--ca"],
   ["L1-L2 interaction", "L1–L2 interaction", "--l1"],
@@ -94,6 +94,8 @@ const TOPICS = [
 ];
 const $ = (id) => document.getElementById(id);
 let topic = "topics";
+// Journals whose every new article shows in the default view, on topic or not.
+const ALWAYS = ["Research on Language and Social Interaction"];
 let items = [];
 
 // Remember the last visit on this device, to mark what has arrived since.
@@ -222,7 +224,7 @@ function render() {
   const query = $("search").value.toLowerCase();
   const source = $("source").value;
   const shown = items.filter((i) =>
-    (topic === "all" || (topic === "topics" ? i.tags.length : i.tags.includes(topic))) &&
+    (topic === "all" || (topic === "topics" ? i.tags.length || ALWAYS.includes(i.journal) : i.tags.includes(topic))) &&
     (source === "all" || i.core === (source === "core")) &&
     `${i.title} ${i.authors.join(" ")} ${i.journal} ${i.abstract}`.toLowerCase().includes(query));
   const groups = new Map();
