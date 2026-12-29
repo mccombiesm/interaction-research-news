@@ -110,6 +110,9 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 <nav id="filters"><div class="wrap">
   <div class="row">
     <input id="search" type="search" placeholder="Search titles, authors, abstracts" aria-label="Search">
+    <select id="library" aria-label="Your library">
+      <option value="BYU">Library: BYU</option>
+    </select>
     <select id="source" aria-label="Sources">
       <option value="all">All journals</option>
       <option value="core">Core journals only</option>
@@ -119,7 +122,7 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
   <div class="row" id="chips"></div>
 </div></nav>
 <main class="wrap"><div id="note"></div><div id="list"></div><div id="reading" hidden></div></main>
-<footer class="wrap">Metadata from Crossref and OpenAlex. Abstracts are excerpts; follow the title for the article. Journals outside the core list vary in quality.</footer>
+<footer class="wrap">Metadata from Crossref and OpenAlex. Abstracts are excerpts; follow the title for the article. Journals outside the core list vary in quality.<br><span id="privacy">Your read marks, notes and ratings stay in this browser.</span> This site never asks for your school password; sign in only on your school's own page. <button type="button" id="signin">Owner sign-in</button></footer>
 <div class="toast" role="status" id="toast"></div>
 <script>
 const TOPICS = [
@@ -169,26 +172,39 @@ async function api(options = {}, path = "feedback") {
   return body;
 }
 
+// Without a passphrase, marks and notes are kept in this browser only and never sent anywhere.
+function stored(name) {
+  try { return JSON.parse(localStorage.getItem(name)) || {}; } catch { return {}; }
+}
+function store(name, key, value) {
+  const all = stored(name);
+  if (value) all[key] = value;
+  else delete all[key];
+  try { localStorage.setItem(name, JSON.stringify(all)); }
+  catch { throw new Error("This browser is not allowing anything to be saved."); }
+}
+
 async function loadRatings() {
-  if (!passphrase) return;
+  if (!passphrase) {
+    ratings = stored("myRatings");
+    render();
+    return;
+  }
   try {
     ratings = (await api()).ratings;
     render();
   } catch (error) { toast(error.message); }
 }
 
-// Ratings and the reading log are private; ask for the passphrase once per device.
-async function unlock() {
-  if (passphrase) return true;
-  passphrase = prompt("Your ratings passphrase") || "";
-  if (!passphrase) return false;
+// The owner signs in once per device so their log follows them between devices.
+async function signIn() {
+  passphrase = prompt("Owner passphrase") || "";
+  if (!passphrase) return;
   try {
-    ratings = (await api()).ratings;
-    await loadReading();
+    await api();
     localStorage.setItem("passphrase", passphrase);
-  } catch (error) { passphrase = ""; toast(error.message); return false; }
-  render();
-  return true;
+    location.reload();
+  } catch (error) { passphrase = ""; toast(error.message); }
 }
 
 let reading = {};
@@ -201,8 +217,12 @@ function daysAgo(n) {
 }
 
 async function loadReading() {
-  const { records } = await api({}, "reading");
-  reading = Object.fromEntries(records.map((r) => [r.key, r]));
+  if (passphrase) {
+    const { records } = await api({}, "reading");
+    reading = Object.fromEntries(records.map((r) => [r.key, r]));
+  } else {
+    reading = stored("myReading");
+  }
   showCount();
 }
 
@@ -227,7 +247,8 @@ function streaks() {
 
 async function saveReading(key, record) {
   const body = record ? { key, read: true, date: record.date, summary: record.summary } : { key, read: false };
-  await api({ method: "POST", body: JSON.stringify(body) }, "reading");
+  if (passphrase) await api({ method: "POST", body: JSON.stringify(body) }, "reading");
+  else store("myReading", key, record);
   if (record) reading[key] = record;
   else delete reading[key];
   showCount();
@@ -261,7 +282,6 @@ function showRead(node, key) {
 }
 
 async function toggleRead(item, node, button) {
-  if (!(await unlock())) return;
   const record = reading[item.key];
   // A second click is needed to throw away a written note.
   if (record?.summary && button.textContent !== "Remove note too?") {
@@ -304,12 +324,6 @@ function bars(title, rows) {
 
 function renderReading() {
   const root = $("reading");
-  if (!passphrase) {
-    const button = el("button", { type: "button", textContent: "Unlock my reading log" });
-    button.addEventListener("click", async () => { if (await unlock()) renderReading(); });
-    root.replaceChildren(el("p", { textContent: "Your reading log is private." }), button);
-    return;
-  }
   const records = Object.values(reading).sort((a, b) => b.date.localeCompare(a.date));
   const total = records.length;
   const { current, best } = streaks();
@@ -352,6 +366,7 @@ function renderReading() {
   ]);
 
   root.replaceChildren(
+    ...(passphrase ? [] : [el("p", { className: "muted", textContent: "Saved in this browser only. Clearing its data erases this log." })]),
     el("div", { className: "tiles" }, tile(total, "read in total"), tile(week, "in the last 7 days"),
       tile(current, "day streak now"), tile(best, "best streak, days"), tile(noted, "with your summary")),
     goal,
@@ -374,15 +389,15 @@ $("tab-news").addEventListener("click", () => showView("news"));
 $("tab-reading").addEventListener("click", () => showView("reading"));
 
 async function rate(item, value, node) {
-  if (!(await unlock())) return;
   const rating = ratings[item.key] === value ? null : value;
   try {
-    await api({ method: "POST", body: JSON.stringify({ key: item.key, rating }) });
+    if (passphrase) await api({ method: "POST", body: JSON.stringify({ key: item.key, rating }) });
+    else store("myRatings", item.key, rating);
   } catch (error) { toast(error.message); return; }
   if (rating) ratings[item.key] = rating;
   else delete ratings[item.key];
   mark(node, item);
-  toast(rating ? "Saved for the next review" : "Rating removed");
+  toast(!rating ? "Rating removed" : passphrase ? "Saved for the next review" : "Saved in this browser");
 }
 
 function mark(node, item) {
@@ -396,6 +411,16 @@ function el(tag, props = {}, ...children) {
   node.append(...children);
   return node;
 }
+
+// Each library's off-campus sign-in, which then forwards to the publisher.
+const LIBRARIES = {
+  BYU: "https://www.lib.byu.edu/cgi-bin/remoteauth.pl?url=",
+};
+try { if (LIBRARIES[localStorage.getItem("library")]) $("library").value = localStorage.getItem("library"); } catch {}
+$("library").addEventListener("change", () => {
+  try { localStorage.setItem("library", $("library").value); } catch {}
+  render();
+});
 
 function card(item) {
   const href = item.doi ? "https://doi.org/" + encodeURI(item.doi) : item.url;
@@ -433,9 +458,9 @@ function card(item) {
   const links = el("span", { className: "links" });
   const outLink = (label, url) => el("a", { textContent: label, href: url, target: "_blank", rel: "noopener" });
   if (item.doi) {
-    // BYU Library's off-campus sign-in, which then forwards to the publisher.
     const doi = encodeURI(item.doi).replace(/#/g, "%23").replace(/&/g, "%26");
-    links.append(outLink("Get via BYU ↗", "https://www.lib.byu.edu/cgi-bin/remoteauth.pl?url=https://doi.org/" + doi));
+    const library = $("library").value;
+    links.append(outLink(`Get via ${library} ↗`, LIBRARIES[library] + "https://doi.org/" + doi));
   }
   // No quotation marks: an exact-phrase search finds nothing when Scholar's record differs or is missing.
   links.append(outLink("Scholar ↗", "https://scholar.google.com/scholar?q=" + encodeURIComponent(item.title)));
@@ -485,6 +510,11 @@ for (const [value, label] of TOPICS) {
   $("chips").append(button);
 }
 $("search").addEventListener("input", render);
+$("signin").addEventListener("click", signIn);
+if (passphrase) {
+  $("signin").hidden = true;
+  $("privacy").textContent = "You are signed in, so your marks are saved to your account.";
+}
 $("source").addEventListener("change", render);
 
 fetch("data.json").then((r) => {
@@ -501,7 +531,7 @@ fetch("data.json").then((r) => {
   }
   render();
   loadRatings();
-  if (passphrase) loadReading().then(render).catch((error) => toast(error.message));
+  loadReading().then(render).catch((error) => toast(error.message));
 }).catch(() => { $("status").textContent = "The article list could not be loaded. Try reloading."; });
 </script>
 </body>
