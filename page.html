@@ -110,9 +110,6 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 <nav id="filters"><div class="wrap">
   <div class="row">
     <input id="search" type="search" placeholder="Search titles, authors, abstracts" aria-label="Search">
-    <select id="library" aria-label="Your library">
-      <option value="BYU">Library: BYU</option>
-    </select>
     <select id="source" aria-label="Sources">
       <option value="all">All journals</option>
       <option value="core">Core journals only</option>
@@ -412,16 +409,6 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-// Each library's off-campus sign-in, which then forwards to the publisher.
-const LIBRARIES = {
-  BYU: "https://www.lib.byu.edu/cgi-bin/remoteauth.pl?url=",
-};
-try { if (LIBRARIES[localStorage.getItem("library")]) $("library").value = localStorage.getItem("library"); } catch {}
-$("library").addEventListener("change", () => {
-  try { localStorage.setItem("library", $("library").value); } catch {}
-  render();
-});
-
 function card(item) {
   const href = item.doi ? "https://doi.org/" + encodeURI(item.doi) : item.url;
   const kicker = el("div", { className: "kicker" }, el("span", { textContent: item.journal }),
@@ -459,8 +446,8 @@ function card(item) {
   const outLink = (label, url) => el("a", { textContent: label, href: url, target: "_blank", rel: "noopener" });
   if (item.doi) {
     const doi = encodeURI(item.doi).replace(/#/g, "%23").replace(/&/g, "%26");
-    const library = $("library").value;
-    links.append(outLink(`Get via ${library} ↗`, LIBRARIES[library] + "https://doi.org/" + doi));
+    // BYU Library's off-campus sign-in, which then forwards to the publisher.
+    links.append(outLink("Get via BYU ↗", "https://www.lib.byu.edu/cgi-bin/remoteauth.pl?url=https://doi.org/" + doi));
   }
   // No quotation marks: an exact-phrase search finds nothing when Scholar's record differs or is missing.
   links.append(outLink("Scholar ↗", "https://scholar.google.com/scholar?q=" + encodeURIComponent(item.title)));
