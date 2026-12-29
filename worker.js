@@ -14,6 +14,13 @@ const JOURNALS = [
   ["Journal of Pragmatics", "0378-2166"],
   ["System", "0346-251X"],
   ["Linguistics and Education", "0898-5898"],
+  ["Language Testing", "0265-5322"],
+  ["TESOL Quarterly", "0039-8322"],
+  ["Studies in Second Language Acquisition", "0272-2631"],
+  ["Discourse Studies", "1461-4456"],
+  ["Applied Pragmatics", "2589-109X"],
+  ["Social Interaction: Video-Based Studies of Human Sociality", "2446-3620"],
+  ["Foreign Language Annals", "0015-718X"],
 ];
 
 // Keyword searches across other journals (OpenAlex title and abstract).
@@ -106,19 +113,24 @@ async function fromCrossref([name, issn], since) {
   }));
 }
 
-async function fromOpenalex(env, search, since, today) {
-  const filter = `title_and_abstract.search:${search},from_publication_date:${since},to_publication_date:${today},type:article|review`;
+async function fromOpenalex(env, search, since, today, books = false) {
+  const filter = `title_and_abstract.search:${search},from_publication_date:${since},to_publication_date:${today},type:${books ? "book|book-chapter" : "article|review"}`;
   const { results } = await openalex(env, filter, 50);
-  // Journals only: this drops repository uploads such as Zenodo.
+  // Articles must come from a journal; books need only not be a repository upload such as Zenodo.
   return results
-    .filter((work) => work.primary_location?.source?.type === "journal")
+    .filter((work) => {
+      const type = work.primary_location?.source?.type;
+      return books ? type !== "repository" : type === "journal";
+    })
     .map((work) => ({
       doi: doiOf(work.doi),
       url: work.id,
       title: clean(work.title),
       abstract: openalexAbstract(work.abstract_inverted_index),
       authors: work.authorships.map((a) => a.author.display_name),
-      journal: clean(work.primary_location.source.display_name),
+      journal: books
+        ? ["Book or chapter", clean(work.primary_location?.source?.display_name)].filter(Boolean).join(": ")
+        : clean(work.primary_location.source.display_name),
       date: work.publication_date,
       core: false,
     }));
@@ -137,6 +149,7 @@ export async function update(env, now = new Date()) {
   const sources = [
     ...JOURNALS.map((j) => [j[0], () => fromCrossref(j, since)]),
     ...SEARCHES.map((s) => [`Search ${s}`, () => fromOpenalex(env, s, since, today)]),
+    ...SEARCHES.map((s) => [`Book search ${s}`, () => fromOpenalex(env, s, since, today, true)]),
   ];
   for (const [label, run] of sources) {
     try {
