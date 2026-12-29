@@ -460,12 +460,24 @@ function card(item) {
   return node;
 }
 
+// Calendar weeks, Monday to Sunday, in the reader's own time zone.
+function monday(date) {
+  const d = new Date(date);
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
 function period(date) {
-  const age = (Date.now() - new Date(date + "T12:00")) / 864e5;
-  if (age < 8) return "This week";
-  if (age < 15) return "Last week";
-  if (age < 31) return "Earlier this month";
-  return "Older";
+  const start = monday(date + "T12:00");
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  const short = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const range = `${short(start)} – ${short(end)}`;
+  const weeksAgo = Math.round((monday(new Date()) - start) / (7 * 864e5));
+  if (weeksAgo === 0) return `This week, ${range}`;
+  if (weeksAgo === 1) return `Last week, ${range}`;
+  return range;
 }
 
 function render() {
