@@ -96,6 +96,31 @@ article.pop { animation: pop .45s ease; }
 .log li { border-bottom: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
 .log a { color: inherit; font-weight: 700; }
 .log p { margin: 4px 0 0; }
+.deck { max-width: 640px; margin: 24px auto 0; }
+.stack { position: relative; }
+.stack.more::before, .stack.most::after { content: ""; position: absolute; inset: 0; background: var(--card); border: 1px solid var(--line); border-radius: 16px; z-index: -1; }
+.stack.more::before { transform: translate(7px, 7px); }
+.stack.most::after { transform: translate(14px, 14px); z-index: -2; }
+.stack { isolation: isolate; }
+.flash { display: grid; width: 100%; min-height: 320px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px 28px; cursor: pointer; overflow-wrap: anywhere; }
+.flash.back { background: color-mix(in srgb, var(--done) 9%, var(--card)); border-color: var(--done); }
+.flash > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.flash h3 { margin: 0; font-size: 1.35rem; }
+.flash p { margin: 0; }
+.flash .note-text { font: 1.2rem/1.5 var(--serif); }
+.flash small { margin-top: auto; color: var(--soft); }
+.flash.turn { animation: turn .25s ease; }
+@keyframes turn { from { transform: rotateY(80deg); } }
+@media (prefers-reduced-motion: reduce) { .flash.turn { animation: none; } }
+.dots { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
+.dots i { width: 14px; height: 20px; border-radius: 3px; border: 1px solid var(--line); background: var(--card); }
+.dots i.gone { background: var(--done); border-color: var(--done); }
+.dots i.now { border: 2px solid var(--accent); }
+.under { display: flex; justify-content: space-between; gap: 12px; margin-top: 26px; font-size: .85rem; color: var(--soft); }
+.under a { color: var(--accent); }
+.ahead { display: flex; gap: 6px; margin-top: 24px; }
+.ahead div { flex: 1; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 2px; font-size: .72rem; color: var(--soft); }
+.ahead b { display: block; font: 700 1.2rem var(--serif); color: var(--ink); }
 footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
 </style>
 </head>
@@ -107,6 +132,7 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
   <div class="tabs">
     <button type="button" id="tab-news" aria-pressed="true">News</button>
     <button type="button" id="tab-reading" aria-pressed="false">My reading</button>
+    <button type="button" id="tab-review" aria-pressed="false">Review</button>
   </div>
 </div></header>
 <nav id="filters"><div class="wrap">
@@ -120,7 +146,7 @@ footer { color: var(--soft); font-size: .83rem; padding: 40px 0; }
   </div>
   <div class="row" id="chips"></div>
 </div></nav>
-<main class="wrap"><div id="note"></div><div id="list"></div><div id="reading" hidden></div></main>
+<main class="wrap"><div id="note"></div><div id="list"></div><div id="reading" hidden></div><div id="review" hidden></div></main>
 <footer class="wrap">Metadata from Crossref and OpenAlex. Abstracts are excerpts; follow the title for the article. Journals outside the core list vary in quality.<br><span id="privacy">Your read marks, notes and ratings stay in this browser.</span> This site never asks for your school password; sign in only on your school's own page. <button type="button" id="signin">Owner sign-in</button></footer>
 <div class="toast" role="status" id="toast"></div>
 <script>
@@ -228,6 +254,8 @@ async function loadReading() {
 function showCount() {
   const n = Object.keys(reading).length;
   $("tab-reading").textContent = n ? `My reading · ${n}` : "My reading";
+  const due = dueCards().length;
+  $("tab-review").textContent = due ? `Review · ${due}` : "Review";
 }
 
 function streaks() {
@@ -245,7 +273,8 @@ function streaks() {
 }
 
 async function saveReading(key, record) {
-  const body = record ? { key, read: true, date: record.date, summary: record.summary } : { key, read: false };
+  const { date, summary, reviews, reviewed } = record || {};
+  const body = record ? { key, read: true, date, summary, reviews, reviewed } : { key, read: false };
   if (passphrase) await api({ method: "POST", body: JSON.stringify(body) }, "reading");
   else store("myReading", key, record);
   if (record) reading[key] = record;
@@ -291,7 +320,7 @@ async function toggleRead(item, node, button) {
   button.disabled = true;
   try {
     await saveReading(item.key, record ? null : { key: item.key, title: item.title, journal: item.journal,
-      tags: item.tags, doi: item.doi, url: item.url, date: day(), summary: "" });
+      tags: item.tags, doi: item.doi, url: item.url, abstract: item.abstract.slice(0, 300), date: day(), summary: "" });
   } catch (error) { toast(error.message); button.disabled = false; return; }
   button.disabled = false;
   showRead(node, item.key);
@@ -375,17 +404,114 @@ function renderReading() {
   );
 }
 
+// Review cards: each time a paper is gone through, it waits 1.3 days longer before returning.
+// Nothing is rated. A paper joins the queue the day after it is read.
+const GAP_DAYS = 1.3;
+function addDays(date, n) {
+  const d = new Date(date + "T12:00");
+  d.setDate(d.getDate() + n);
+  return day(d);
+}
+const dueOn = (r) => r.reviewed ? addDays(r.reviewed, Math.round(GAP_DAYS * r.reviews)) : addDays(r.date, 1);
+function dueCards() {
+  return Object.values(reading).filter((r) => dueOn(r) <= day())
+    .sort((a, b) => dueOn(a).localeCompare(dueOn(b)) || a.date.localeCompare(b.date));
+}
+
+let flipped = false, saving = false, passed = 0;
+// Browsing goes through every paper without changing when anything is due.
+let browsing = null;
+
+async function nextCard(record) {
+  if (browsing !== null) browsing++;
+  else {
+    saving = true;
+    try {
+      await saveReading(record.key, { ...record, reviews: (record.reviews || 0) + 1, reviewed: day() });
+      passed++;
+    } catch (error) { toast(error.message); return; }
+    finally { saving = false; }
+  }
+  flipped = false;
+  renderReview(true);
+}
+
+function flashCard(record) {
+  const live = items.find((i) => i.key === record.key);
+  const abstract = record.abstract || live?.abstract || "";
+  const front = [
+    el("div", { className: "kicker", textContent: record.journal }),
+    el("h3", { textContent: record.title }),
+    el("p", { className: "muted", textContent: abstract.length > 280 ? abstract.slice(0, 280).replace(/\s+\S*$/, "") + "…" : abstract }),
+    el("small", { textContent: "Click to see your notes" }),
+  ];
+  const back = [
+    el("div", { className: "kicker", textContent: `Your notes · read ${new Date(record.date + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })}` }),
+    el("p", { className: record.summary ? "note-text" : "muted", textContent: record.summary || "No note yet" }),
+    el("small", { textContent: "Click for the next paper" }),
+  ];
+  const node = el("button", { type: "button", className: flipped ? "flash back" : "flash" }, el("div", {}, ...(flipped ? back : front)));
+  node.addEventListener("click", () => {
+    if (saving) return;
+    if (flipped) { nextCard(record); return; }
+    flipped = true;
+    renderReview(true);
+  });
+  return node;
+}
+
+function renderReview(turning) {
+  const root = $("review");
+  const all = Object.values(reading).sort((a, b) => b.date.localeCompare(a.date));
+  const queue = browsing === null ? dueCards() : all.slice(browsing);
+  const done = browsing === null ? passed : browsing;
+  const ahead = [1, 2, 3, 4, 5, 6, 7].map((n) => {
+    const date = addDays(day(), n);
+    const count = all.filter((r) => dueOn(r) === date).length;
+    const label = new Date(date + "T12:00").toLocaleDateString("en-US", { weekday: "short" });
+    return el("div", {}, el("b", { textContent: count }), el("span", { textContent: label }));
+  });
+  const browse = el("button", { type: "button", textContent: browsing === null ? "Browse all papers" : "Back to today's queue" });
+  browse.addEventListener("click", () => { browsing = browsing === null ? 0 : null; flipped = false; renderReview(); });
+
+  const deck = el("div", { className: "deck" });
+  if (queue.length) {
+    const record = queue[0];
+    const dots = [...Array(done + queue.length).keys()].map((i) => el("i", { className: i < done ? "gone" : i === done ? "now" : "" }));
+    const card = flashCard(record);
+    if (turning) card.classList.add("turn");
+    const href = record.doi ? "https://doi.org/" + encodeURI(record.doi) : record.url;
+    const link = el("a", { textContent: "Open article ↗", target: "_blank", rel: "noopener" });
+    if (/^https:\/\//.test(href || "")) link.href = href;
+    deck.append(
+      el("div", { className: "dots" }, ...dots),
+      el("div", { className: `stack${queue.length > 1 ? " more" : ""}${queue.length > 2 ? " most" : ""}` }, card),
+      el("div", { className: "under" }, el("span", { textContent: `${queue.length} to go` }), link),
+    );
+    root.replaceChildren(deck);
+    card.focus({ preventScroll: true });
+  } else {
+    deck.append(el("p", { textContent: !all.length ? "Nothing to review yet. Mark an article read first."
+      : browsing !== null ? "That was every paper."
+      : passed ? `Done for today. You went through ${passed}.` : "Nothing due today. Papers join the queue the day after you read them." }));
+    root.replaceChildren(deck);
+  }
+  if (all.length) {
+    deck.append(el("div", { className: "ahead" }, ...ahead), el("p", {}, browse));
+  }
+}
+
 function showView(name) {
-  const mine = name === "reading";
-  $("filters").hidden = $("list").hidden = mine;
-  $("reading").hidden = !mine;
-  $("tab-news").setAttribute("aria-pressed", !mine);
-  $("tab-reading").setAttribute("aria-pressed", mine);
-  if (mine) renderReading();
+  const news = name === "news";
+  $("filters").hidden = $("list").hidden = !news;
+  $("reading").hidden = name !== "reading";
+  $("review").hidden = name !== "review";
+  for (const view of ["news", "reading", "review"]) $("tab-" + view).setAttribute("aria-pressed", view === name);
+  if (name === "reading") renderReading();
+  else if (name === "review") { flipped = false; browsing = null; renderReview(); }
   else render();
 }
-$("tab-news").addEventListener("click", () => showView("news"));
-$("tab-reading").addEventListener("click", () => showView("reading"));
+for (const view of ["news", "reading", "review"]) $("tab-" + view).addEventListener("click", () => showView(view));
 
 async function rate(item, value, node) {
   const rating = ratings[item.key] === value ? null : value;

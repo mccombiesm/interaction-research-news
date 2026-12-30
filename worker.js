@@ -327,6 +327,12 @@ async function reading(request, env) {
   if (!item) return reply({ error: "That article is no longer listed." }, 404);
   const { key, title, journal, tags, doi, url } = item;
   const record = { key, title, journal, tags, doi, url, date: body.date, summary: body.summary.trim().slice(0, 300) };
+  // Kept for the review cards, which outlive the 60-day list.
+  record.abstract = (item.abstract || "").slice(0, 300);
+  if (Number.isInteger(body.reviews) && body.reviews > 0 && /^\d{4}-\d{2}-\d{2}$/.test(body.reviewed || "")) {
+    record.reviews = Math.min(body.reviews, 1000);
+    record.reviewed = body.reviewed;
+  }
   await env.NEWS.put(name, JSON.stringify(record));
   return reply({ ok: true, record });
 }
