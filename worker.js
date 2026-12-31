@@ -95,11 +95,20 @@ function openalex(env, filter, perPage) {
   return getJson(`https://api.openalex.org/works?${query}`);
 }
 
+// "created" is when the DOI was registered, which can be weeks before the article appears.
+function crossrefDate(work) {
+  const registered = work.created["date-time"].slice(0, 10);
+  const [year, month, day] = work["published-online"]?.["date-parts"]?.[0] || [];
+  if (!day) return registered;
+  const online = new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+  return online > new Date().toISOString().slice(0, 10) ? registered : online;
+}
+
 async function fromCrossref([name, issn], since) {
   const query = new URLSearchParams({
     filter: `from-created-date:${since},type:journal-article`,
     rows: 200,
-    select: "DOI,title,abstract,author,created",
+    select: "DOI,title,abstract,author,created,published-online",
   });
   const { message } = await getJson(`https://api.crossref.org/journals/${issn}/works?${query}`);
   return message.items.map((work) => ({
@@ -108,7 +117,7 @@ async function fromCrossref([name, issn], since) {
     abstract: clean(work.abstract),
     authors: (work.author || []).map((a) => `${a.given || ""} ${a.family || ""}`.trim()),
     journal: name,
-    date: work.created["date-time"].slice(0, 10),
+    date: crossrefDate(work),
     core: true,
   }));
 }
