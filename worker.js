@@ -21,6 +21,7 @@ const JOURNALS = [
   ["Applied Pragmatics", "2589-109X"],
   ["Social Interaction: Video-Based Studies of Human Sociality", "2446-3620"],
   ["Foreign Language Annals", "0015-718X"],
+  ["Study Abroad Research in Second Language Acquisition and International Education", "2405-5522"],
 ];
 
 // Keyword searches across other journals (OpenAlex title and abstract).
@@ -44,6 +45,9 @@ const TALK = /\b(interaction\w*|talk|conversation\w*|repair|turn[- ]taking)\b/i;
 const L1L2 = /\bL1\s*[-–/]\s*L2\b|\bL2\s*[-–/]\s*L1\b|\bnon-?native\b.{0,80}\b(interaction|conversation|talk)|\b(interaction|conversation|talk)\b.{0,80}\bnon-?native/i;
 // Statistical "interaction effects" are not talk.
 const STATS = /\binteraction (effects?|terms?)\b|\btreatment interaction\b|\binteraction between\b/gi;
+// Tagged only in the journals above, so weaker venues found by search stay out of this topic.
+const ABROAD = /\b(study|residence|year|semester)[- ]abroad\b/i;
+const ABROAD_JOURNAL = "Study Abroad Research in Second Language Acquisition and International Education";
 const SKIP_TITLES = /^(editorial board|issue information|table of contents|contents|front matter|corrigendum|erratum)\b/i;
 
 export function tagsFor(text) {
@@ -211,7 +215,9 @@ export async function update(env, now = new Date()) {
 
   const list = [];
   for (const item of items.values()) {
-    item.tags = tagsFor(`${item.title} ${item.abstract}`);
+    const text = `${item.title} ${item.abstract}`;
+    item.tags = tagsFor(text);
+    if (item.core && (item.journal === ABROAD_JOURNAL || ABROAD.test(text))) item.tags.push("Study Abroad");
     // Search hits must be on topic; core journal articles are all kept.
     if (item.core || item.tags.length) list.push(item);
   }
